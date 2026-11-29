@@ -1,0 +1,43 @@
+# Pipeline لبروكسي واحد - كل Trigger بيبعت قيم مختلفة للـ substitutions
+substitutions:
+  _ORG: my-gcp-project          # اسم الـ Apigee org = GCP project id
+  _ENV: dev                     # dev | test | prod
+  _PROXY: hello-proxy           # اسم فولدر البروكسي تحت proxies/
+  _APIGEE_HOST: api-dev.example.com   # hostname بتاع الـ environment group
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+steps:
+# 1) Lint
+- id: lint
+  name: node:20
+  dir: proxies/${_PROXY}
+  entrypoint: npx
+  args: ['--yes', 'apigeelint', '-s', 'apiproxy', '-f', 'table.js']
+
+# 2) Access token للـ Service Account بتاع الـ build
+- id: token
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+  entrypoint: bash
+  args: ['-c', 'gcloud auth print-access-token > /workspace/token']
+
+# 3) Deploy config (Target Servers + KVMs) ثم الـ proxy
+- id: deploy
+  name: maven:3.9-eclipse-temurin-17
+  dir: proxies/${_PROXY}
+  entrypoint: bash
+  args:
+  - -c
+  - |
+    mvn -B clean install -Pgoogleapi \
+      -Dorg=${_ORG} \
+      -Denv=${_ENV} \
+      -Dbearer=$$(cat /workspace/token)
+
+# 4) Smoke / integration test بعد الـ deploy
+- id: smoke-test
+  name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+  dir: proxies/${_PROXY}
+  entrypoint: bash
+  args: ['tests/smoke.sh', '${_APIGEE_HOST}']
